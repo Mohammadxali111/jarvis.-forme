@@ -14,6 +14,10 @@ if not ANDROID.is_dir():
 kotlin_dir = APP / "src/main/kotlin/com/jarvis/jarvis_omega"
 kotlin_dir.mkdir(parents=True, exist_ok=True)
 shutil.copy2(ROOT / "android-native/MainActivity.kt", kotlin_dir / "MainActivity.kt")
+shutil.copy2(ROOT / "android-native/ShizukuCommandService.kt", kotlin_dir / "ShizukuCommandService.kt")
+aidl_dir = APP / "src/main/aidl/com/jarvis/jarvis_omega"
+aidl_dir.mkdir(parents=True, exist_ok=True)
+shutil.copy2(ROOT / "android-native/aidl/com/jarvis/jarvis_omega/IJarvisCommandService.aidl", aidl_dir / "IJarvisCommandService.aidl")
 
 manifest_path = APP / "src/main/AndroidManifest.xml"
 manifest = manifest_path.read_text()
@@ -44,6 +48,15 @@ text = build_file.read_text()
 text, kts_min_count = re.subn(r"\bminSdk\s*=\s*[^\n}]+", "minSdk = 23", text, count=1)
 if kts_min_count == 0:
     text = re.sub(r"\bminSdkVersion\s+[^\n}]+", "minSdkVersion 23", text, count=1)
+if not re.search(r"(?m)^\s*aidl\s*(?:=|true)", text):
+    features = re.search(r"(?m)^\s*buildFeatures\s*\{", text)
+    if features:
+        text = text[:features.end()] + "\n        aidl = true" + text[features.end():]
+    else:
+        android_block = re.search(r"(?m)^\s*android\s*\{", text)
+        if not android_block:
+            raise SystemExit("Could not enable AIDL in Android Gradle configuration")
+        text = text[:android_block.end()] + "\n    buildFeatures {\n        aidl = true\n    }" + text[android_block.end():]
 dependencies = []
 if "dev.rikka.shizuku:api" not in text:
     dependencies.append('    implementation("dev.rikka.shizuku:api:13.1.5")\n')

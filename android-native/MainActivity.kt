@@ -2,13 +2,13 @@ package com.jarvis.jarvis_omega
 
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.os.Bundle
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.os.IBinder
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import rikka.shizuku.Shizuku
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
@@ -16,6 +16,30 @@ class MainActivity : FlutterActivity() {
     private val requestCode = 4161
     private val channelName = "com.jarvis/device"
     private val preferences by lazy { getSharedPreferences("jarvis_package_actions", MODE_PRIVATE) }
+    private val shellLock = java.lang.Object()
+    @Volatile private var shellService: IJarvisCommandService? = null
+    private val shellArgs by lazy {
+        Shizuku.UserServiceArgs(ComponentName(this, ShizukuCommandService::class.java))
+            .daemon(false)
+            .processNameSuffix("jarvis-shell")
+            .debuggable(false)
+            .version(1)
+    }
+    private val shellConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, service: IBinder?) {
+            synchronized(shellLock) {
+                shellService = service?.let { IJarvisCommandService.Stub.asInterface(it) }
+                shellLock.notifyAll()
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            synchronized(shellLock) {
+                shellService = null
+                shellLock.notifyAll()
+            }
+        }
+    }
     private val protectedPrefixes = listOf(
         "com.android.systemui", "com.android.phone", "com.android.server.telecom",
         "com.android.settings", "com.android.permissioncontroller", "com.google.android.permissioncontroller",
@@ -116,18 +140,33 @@ class MainActivity : FlutterActivity() {
         val knownRemoved = preferences.getStringSet("removed", emptySet()).orEmpty()
         if (restore && pkg !in knownRemoved) throw IllegalArgumentException("لا توجد إزالة مسجلة لهذه الحزمة بواسطة JARVIS")
         val command = if (restore) "cmd package install-existing --user 0 $pkg" else "pm uninstall --user 0 $pkg"
-        val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
-        val output = BufferedReader(InputStreamReader(process.inputStream)).readText()
-        val error = BufferedReader(InputStreamReader(process.errorStream)).readText()
-        val exitCode = process.waitFor()
-        if (exitCode != 0) throw IllegalStateException((error.ifBlank { output }).trim().ifBlank { "فشل أمر Package Manager" })
+        val output = getShellService().runCommand(command)
+        val result = output.split('\n', limit = 2)
+        val exitCode = result.firstOrNull()?.toIntOrNull() ?: -1
+        if (exitCode != 0) throw IllegalStateException(result.getOrElse(1) { "فشل أمر Package Manager" })
         val updated = knownRemoved.toMutableSet()
         if (restore) updated.remove(pkg) else updated.add(pkg)
         preferences.edit().putStringSet("removed", updated).apply()
         return true
     }
 
+    private fun getShellService(): IJarvisCommandService {
+        shellService?.let { if (it.asBinder().isBinderAlive) return it }
+        synchronized(shellLock) {
+            shellService?.let { if (it.asBinder().isBinderAlive) return it }
+            Shizuku.bindUserService(shellArgs, shellConnection)
+            var remaining = 15_000L
+            val started = System.currentTimeMillis()
+            while (shellService == null && remaining > 0) {
+                shellLock.wait(remaining)
+                remaining = 15_000L - (System.currentTimeMillis() - started)
+            }
+            return shellService ?: throw IllegalStateException("انتهت مهلة تشغيل خدمة Shizuku")
+        }
+    }
+
     override fun onDestroy() {
+        try { Shizuku.unbindUserService(shellArgs, shellConnection, true) } catch (_: Exception) { }
         executor.shutdownNow()
         super.onDestroy()
     }
