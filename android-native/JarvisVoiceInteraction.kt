@@ -22,11 +22,6 @@ private class JarvisVoiceInteractionSession(context: android.content.Context) : 
     private var engine: FlutterEngine? = null
     private var flutterView: FlutterView? = null
 
-    override fun onShow(args: Bundle?, showFlags: Int) {
-        super.onShow(args, showFlags)
-        showWindow()
-    }
-
     override fun onCreateContentView(): View {
         val root = FrameLayout(context)
         val flutterEngine = FlutterEngine(context.applicationContext)

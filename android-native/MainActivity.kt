@@ -47,7 +47,7 @@ class MainActivity : FlutterActivity() {
         }
     }
     override fun getInitialRoute(): String {
-        return if (intent?.categories?.contains(Intent.CATEGORY_HOME) == true) "/home" else super.getInitialRoute()
+        return if (intent?.categories?.contains(Intent.CATEGORY_HOME) == true) "/home" else super.getInitialRoute() ?: "/"
     }
     private val protectedPrefixes = listOf(
         "com.android.systemui", "com.android.phone", "com.android.server.telecom",
