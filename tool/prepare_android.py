@@ -41,14 +41,22 @@ build_file = next((p for p in (APP / "build.gradle.kts", APP / "build.gradle") i
 if build_file is None:
     raise SystemExit("Flutter app Gradle file not found")
 text = build_file.read_text()
-if "dev.rikka.shizuku:api" not in text or "dev.rikka.shizuku:provider" not in text:
-    if build_file.suffix == ".kts":
-        dep = '    implementation("dev.rikka.shizuku:api:13.1.5")\n    implementation("dev.rikka.shizuku:provider:13.1.5")\n'
+text, kts_min_count = re.subn(r"\bminSdk\s*=\s*[^\n}]+", "minSdk = 23", text, count=1)
+if kts_min_count == 0:
+    text = re.sub(r"\bminSdkVersion\s+[^\n}]+", "minSdkVersion 23", text, count=1)
+dependencies = []
+if "dev.rikka.shizuku:api" not in text:
+    dependencies.append('    implementation("dev.rikka.shizuku:api:13.1.5")\n')
+if "dev.rikka.shizuku:provider" not in text:
+    dependencies.append('    implementation("dev.rikka.shizuku:provider:13.1.5")\n')
+if dependencies:
+    dep = "".join(dependencies)
+    match = re.search(r"(?m)^\s*dependencies\s*\{", text)
+    if match:
+        insert_at = match.end()
+        text = text[:insert_at] + "\n" + dep + text[insert_at:]
     else:
-        dep = "    implementation 'dev.rikka.shizuku:api:13.1.5'\n    implementation 'dev.rikka.shizuku:provider:13.1.5'\n"
-    text, count = re.subn(r"(dependencies\s*\{\s*\n)", r"\1" + dep, text, count=1)
-    if count != 1:
-        raise SystemExit("Could not add Shizuku dependency to app Gradle file")
-    build_file.write_text(text)
+        text = text.rstrip() + "\n\ndependencies {\n" + dep + "}\n"
+build_file.write_text(text)
 
 print("Prepared Android host with Shizuku API, package visibility, and native MethodChannel bridge.")
