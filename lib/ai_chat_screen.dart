@@ -67,7 +67,7 @@ class _AiChatScreenState extends State<AiChatScreen> {
             'أنت JARVIS، مساعد تقني عربي موجز وعملي. عند تقييم تطبيق Android، لا تدّع معرفة آمنة بحزمة نظام من اسمها فقط. اشرح المخاطر، ولا تنفذ إزالة أو تعدل الجهاز. ذكّر المستخدم أن تصنيف الحزم الاسترشادي ليس ضمانًا.',
       );
       if (!mounted) return;
-      setState(() => _messages.add(_ChatMessage(text: reply.text, provider: reply.provider)));
+      setState(() => _messages.add(_ChatMessage(text: reply.text, isUser: false, provider: reply.provider)));
     } catch (error) {
       if (!mounted) return;
       setState(() => _messages.add(_ChatMessage(

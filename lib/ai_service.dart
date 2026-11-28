@@ -113,9 +113,9 @@ class AiService {
         .timeout(const Duration(seconds: 40));
     final data = _decodeResponse(response, 'Groq');
     final choices = data['choices'];
-    final content = choices is List && choices.isNotEmpty
-        ? (choices.first as Map<String, dynamic>)['message']?['content']
-        : null;
+    final firstChoice = choices is List && choices.isNotEmpty ? choices.first : null;
+    final message = firstChoice is Map ? firstChoice['message'] : null;
+    final content = message is Map ? message['content'] : null;
     if (content is! String || content.trim().isEmpty) {
       throw const AiServiceException('أعاد Groq ردًا فارغًا.');
     }
@@ -159,9 +159,9 @@ class AiService {
         .timeout(const Duration(seconds: 40));
     final data = _decodeResponse(response, 'Gemini');
     final candidates = data['candidates'];
-    final parts = candidates is List && candidates.isNotEmpty
-        ? (candidates.first as Map<String, dynamic>)['content']?['parts']
-        : null;
+    final firstCandidate = candidates is List && candidates.isNotEmpty ? candidates.first : null;
+    final content = firstCandidate is Map ? firstCandidate['content'] : null;
+    final parts = content is Map ? content['parts'] : null;
     final text = parts is List
         ? parts.map((part) => part is Map ? part['text'] : null).whereType<String>().join('\n')
         : '';
