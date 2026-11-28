@@ -3,7 +3,10 @@ package com.jarvis.jarvis_omega
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.ComponentName
+import android.content.Intent
 import android.content.ServiceConnection
+import android.app.role.RoleManager
+import android.os.Build
 import android.os.IBinder
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -14,7 +17,10 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val requestCode = 4161
+    private val assistantRequestCode = 4162
+    private val homeRequestCode = 4163
     private val channelName = "com.jarvis/device"
+    private var deviceChannel: MethodChannel? = null
     private val preferences by lazy { getSharedPreferences("jarvis_package_actions", MODE_PRIVATE) }
     private val shellLock = java.lang.Object()
     @Volatile private var shellService: IJarvisCommandService? = null
@@ -40,6 +46,9 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+    override fun getInitialRoute(): String {
+        return if (intent?.categories?.contains(Intent.CATEGORY_HOME) == true) "/home" else super.getInitialRoute()
+    }
     private val protectedPrefixes = listOf(
         "com.android.systemui", "com.android.phone", "com.android.server.telecom",
         "com.android.settings", "com.android.permissioncontroller", "com.google.android.permissioncontroller",
@@ -51,11 +60,23 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        deviceChannel = channel
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "shizukuStatus" -> result.success(isShizukuReady())
                     "requestShizuku" -> requestShizuku(result)
+                    "assistantRoleEnabled" -> result.success(isRoleHeld(RoleManager.ROLE_ASSISTANT))
+                    "homeRoleEnabled" -> result.success(isRoleHeld(RoleManager.ROLE_HOME))
+                    "requestAssistantRole" -> requestRole(RoleManager.ROLE_ASSISTANT, assistantRequestCode, result)
+                    "requestHomeRole" -> requestRole(RoleManager.ROLE_HOME, homeRequestCode, result)
+                    "consumeHomeLaunch" -> result.success(consumeHomeLaunch())
+                    "listLaunchableApps" -> result.success(listLaunchableApps())
+                    "launchPackage" -> {
+                        val pkg = call.argument<String>("packageName")
+                        if (pkg == null) result.error("INVALID_PACKAGE", "اسم الحزمة مفقود", null)
+                        else try { result.success(launchPackage(pkg)) } catch (e: Exception) { result.error("LAUNCH_FAILED", e.message ?: "تعذر فتح التطبيق", null) }
+                    }
                     "listPackages" -> runAsync(result) { listPackages() }
                     "uninstallPackage" -> {
                         val pkg = call.argument<String>("packageName")
@@ -86,6 +107,75 @@ class MainActivity : FlutterActivity() {
     private fun isShizukuReady(): Boolean = try {
         Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     } catch (_: Exception) { false }
+
+    private fun isRoleHeld(role: String): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                false
+            } else {
+                val manager = getSystemService(RoleManager::class.java)
+                manager != null && manager.isRoleAvailable(role) && manager.isRoleHeld(role)
+            }
+        } catch (_: Exception) { false }
+    }
+
+    private fun requestRole(role: String, requestCode: Int, result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            result.error("ROLE_UNSUPPORTED", "يتطلب هذا الخيار Android 10 أو أحدث", null)
+            return
+        }
+        try {
+            val manager = getSystemService(RoleManager::class.java)
+            if (manager == null || !manager.isRoleAvailable(role)) {
+                result.error("ROLE_UNAVAILABLE", "هذا الدور غير متاح على إصدار Android الحالي", null)
+            } else if (manager.isRoleHeld(role)) {
+                result.success(true)
+            } else {
+                startActivityForResult(manager.createRequestRoleIntent(role), requestCode)
+                result.success(true)
+            }
+        } catch (e: Exception) {
+            result.error("ROLE_REQUEST_FAILED", e.message ?: "تعذر طلب دور Android", null)
+        }
+    }
+
+    private fun consumeHomeLaunch(): Boolean {
+        val current = intent
+        val isHome = current?.categories?.contains(Intent.CATEGORY_HOME) == true
+        if (isHome) current?.removeCategory(Intent.CATEGORY_HOME)
+        return isHome
+    }
+
+    private fun listLaunchableApps(): List<Map<String, String>> {
+        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(query, 0)
+            .mapNotNull { resolve ->
+                val info = resolve.activityInfo ?: return@mapNotNull null
+                if (info.packageName == packageName) return@mapNotNull null
+                mapOf(
+                    "packageName" to info.packageName,
+                    "label" to resolve.loadLabel(packageManager).toString()
+                )
+            }
+            .distinctBy { it["packageName"] }
+            .sortedBy { it["label"]?.lowercase() }
+    }
+
+    private fun launchPackage(pkg: String): Boolean {
+        require(pkg.matches(Regex("^[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+$"))) { "اسم الحزمة غير صالح" }
+        val launchIntent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(launchIntent)
+        return true
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.categories?.contains(Intent.CATEGORY_HOME) == true) {
+            deviceChannel?.invokeMethod("homeLaunched", null)
+        }
+    }
 
     private fun requestShizuku(result: MethodChannel.Result) {
         try {

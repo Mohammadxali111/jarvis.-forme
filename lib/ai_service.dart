@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -82,10 +84,16 @@ class AiService {
             'تعذر Groq ثم تعذر Gemini. Groq: ${_message(groqFailure)}. Gemini: ${_message(error)}',
           );
         }
+        if (_isConnectivityFailure(error)) {
+          throw const AiServiceException('تعذر الوصول إلى Gemini بسبب مشكلة DNS أو اتصال. افحص Wi‑Fi أو بيانات الهاتف وPrivate DNS وVPN، ثم حاول مجددًا.');
+        }
         rethrow;
       }
     }
 
+    if (groqFailure != null && _isConnectivityFailure(groqFailure)) {
+      throw const AiServiceException('تعذر الوصول إلى api.groq.com (فشل DNS/الاتصال). لم يُجرّب Gemini لأن مفتاحه الاحتياطي غير مُضاف. افحص Wi‑Fi أو بيانات الهاتف، وأوقف VPN مؤقتًا أو جرّب Private DNS تلقائيًا، ثم أضف مفتاح Gemini من الإعدادات ليعمل كاحتياطي.');
+    }
     throw AiServiceException('تعذر الاتصال بـ Groq: ${_message(groqFailure)}');
   }
 
@@ -188,7 +196,15 @@ class AiService {
     return data;
   }
 
-  String _message(Object? error) => error is AiServiceException ? error.message : '$error';
+  bool _isConnectivityFailure(Object? error) {
+    if (error is SocketException || error is TimeoutException || error is http.ClientException) return true;
+    final text = '$error'.toLowerCase();
+    return text.contains('failed host lookup') || text.contains('socketexception') || text.contains('network is unreachable') || text.contains('connection timed out');
+  }
+  String _message(Object? error) {
+    if (_isConnectivityFailure(error)) return 'تعذر الوصول إلى خادم المزود أو حلّ عنوان DNS. افحص اتصال الهاتف وPrivate DNS وVPN.';
+    return error is AiServiceException ? error.message : '$error';
+  }
 }
 
 class AiServiceException implements Exception {

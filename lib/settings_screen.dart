@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'ai_service.dart';
 import 'app_theme.dart';
@@ -10,7 +11,8 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
+  static const _deviceChannel = MethodChannel('com.jarvis/device');
   final _service = AiService();
   final _groqController = TextEditingController();
   final _geminiController = TextEditingController();
@@ -20,20 +22,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _saving = false;
   bool _showGroq = false;
   bool _showGemini = false;
+  bool _assistantEnabled = false;
+  bool _homeEnabled = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadStatus();
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _loadStatus();
   }
 
   Future<void> _loadStatus() async {
     try {
-      final values = await Future.wait([_service.readGroqKey(), _service.readGeminiKey()]);
+      final groq = await _service.readGroqKey();
+      final gemini = await _service.readGeminiKey();
+      var assistant = false;
+      var home = false;
+      try {
+        assistant = await _deviceChannel.invokeMethod<bool>('assistantRoleEnabled') ?? false;
+        home = await _deviceChannel.invokeMethod<bool>('homeRoleEnabled') ?? false;
+      } on PlatformException {
+        // Native role controls are only available in the Android host.
+      } on MissingPluginException {
+        // Keep the settings usable in a Flutter-only preview.
+      }
       if (!mounted) return;
       setState(() {
-        _hasGroq = values[0] != null;
-        _hasGemini = values[1] != null;
+        _hasGroq = groq != null;
+        _hasGemini = gemini != null;
+        _assistantEnabled = assistant;
+        _homeEnabled = home;
         _loading = false;
       });
     } catch (_) {
@@ -41,6 +63,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _requestSystemRole({required bool assistant}) async {
+    final method = assistant ? 'requestAssistantRole' : 'requestHomeRole';
+    try {
+      await _deviceChannel.invokeMethod<bool>(method);
+      if (!mounted) return;
+      _message(assistant
+          ? 'أكّد اختيار JARVIS في نافذة Android. بعد التفعيل جرّب الضغط المطوّل على زر Home الأوسط.'
+          : 'أكّد تعيين JARVIS كتطبيق الشاشة الرئيسية في نافذة Android. يمكنك الرجوع إلى One UI Home من إعدادات التطبيقات الافتراضية.');
+      await _loadStatus();
+    } on PlatformException catch (error) {
+      _message(error.message ?? 'تعذر طلب الإعداد من Android.');
+    } on MissingPluginException {
+      _message('أعد تثبيت APK الأخير لتفعيل تكامل Android.');
+    }
+  }
   Future<void> _saveKey({required bool groq}) async {
     final controller = groq ? _groqController : _geminiController;
     final key = controller.text.trim();
@@ -90,6 +127,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _groqController.dispose();
     _geminiController.dispose();
     super.dispose();
@@ -139,6 +177,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 14),
                 const Text('يغيّر هذا ألوان JARVIS وأشرطة النظام أثناء عرض التطبيق فقط؛ لا يستبدل واجهة Samsung One UI.', textDirection: TextDirection.rtl, style: TextStyle(color: Color(0xFF9AA8B5), height: 1.45, fontSize: 12)),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 21),
+          _sectionTitle('أزرار وواجهة النظام', Icons.smartphone_rounded),
+          const SizedBox(height: 7),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Row(children: [
+                  Icon(_assistantEnabled ? Icons.check_circle_rounded : Icons.touch_app_outlined, color: _assistantEnabled ? Colors.greenAccent : Theme.of(context).colorScheme.primary),
+                  const SizedBox(width: 9),
+                  const Expanded(child: Text('مساعد زر Home', textDirection: TextDirection.rtl, style: TextStyle(fontWeight: FontWeight.w700))),
+                  Text(_assistantEnabled ? 'مفعّل' : 'غير مفعّل', style: TextStyle(fontSize: 11, color: _assistantEnabled ? Colors.greenAccent : const Color(0xFF9AA8B5))),
+                ]),
+                const SizedBox(height: 7),
+                const Text('اطلب من Android تعيين JARVIS كمساعد افتراضي. بعدها، إذا كان إصدار One UI يدعمها، اضغط مطولًا زر الدائرة Home في شريط التنقل لفتح نافذة JARVIS العائمة.', textDirection: TextDirection.rtl, style: TextStyle(color: Color(0xFF9AA8B5), fontSize: 12, height: 1.45)),
+                const SizedBox(height: 9),
+                Align(alignment: Alignment.centerRight, child: FilledButton.tonal(onPressed: _loading ? null : () => _requestSystemRole(assistant: true), child: Text(_assistantEnabled ? 'إعادة اختيار المساعد' : 'تعيين JARVIS كمساعد'))),
+                const Divider(height: 22),
+                Row(children: [
+                  Icon(_homeEnabled ? Icons.check_circle_rounded : Icons.home_outlined, color: _homeEnabled ? Colors.greenAccent : Theme.of(context).colorScheme.primary),
+                  const SizedBox(width: 9),
+                  const Expanded(child: Text('الشاشة الرئيسية JARVIS', textDirection: TextDirection.rtl, style: TextStyle(fontWeight: FontWeight.w700))),
+                  Text(_homeEnabled ? 'مفعّلة' : 'اختياري', style: TextStyle(fontSize: 11, color: _homeEnabled ? Colors.greenAccent : const Color(0xFF9AA8B5))),
+                ]),
+                const SizedBox(height: 7),
+                const Text('هذا الخيار يبدّل تطبيق Home فقط إلى مشغّل JARVIS مع بحث وتشغيل التطبيقات؛ لا يغيّر لوحة الإشعارات أو الإعدادات السريعة أو شاشة القفل في One UI.', textDirection: TextDirection.rtl, style: TextStyle(color: Color(0xFF9AA8B5), fontSize: 12, height: 1.45)),
+                const SizedBox(height: 9),
+                Align(alignment: Alignment.centerRight, child: OutlinedButton(onPressed: _loading ? null : () => _requestSystemRole(assistant: false), child: Text(_homeEnabled ? 'إدارة تطبيق Home' : 'تجربة واجهة JARVIS الرئيسية'))),
               ]),
             ),
           ),
