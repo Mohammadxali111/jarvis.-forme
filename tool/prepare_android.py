@@ -22,8 +22,7 @@ voice_config = xml_dir / "jarvis_voice_interaction.xml"
 voice_config.write_text("""<?xml version="1.0" encoding="utf-8"?>
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:sessionService="com.jarvis.jarvis_omega.JarvisVoiceInteractionSessionService"
-    android:supportsAssist="true"
-    android:supportsLaunchFromKeyguard="false" />
+    android:supportsAssist="true" />
 """)
 aidl_dir = APP / "src/main/aidl/com/jarvis/jarvis_omega"
 aidl_dir.mkdir(parents=True, exist_ok=True)
